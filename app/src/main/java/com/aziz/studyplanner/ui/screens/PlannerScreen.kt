@@ -1,6 +1,5 @@
 package com.aziz.studyplanner.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +10,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,10 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aziz.studyplanner.data.Course
-import com.aziz.studyplanner.data.Priority
-import com.aziz.studyplanner.ui.components.AddAssignmentForm
 import com.aziz.studyplanner.ui.components.AssignmentCard
 import com.aziz.studyplanner.ui.components.ChoiceChipRow
+import com.aziz.studyplanner.ui.components.ConfirmDeleteDialog
 import com.aziz.studyplanner.ui.components.EmptyState
 import com.aziz.studyplanner.ui.components.ProgressHeader
 import com.aziz.studyplanner.ui.components.SearchField
@@ -37,45 +37,59 @@ import com.aziz.studyplanner.viewmodel.PlannerViewModel
 import com.aziz.studyplanner.viewmodel.StatusFilter
 
 /**
- * Stateful entry point: connects the [PlannerViewModel] to the stateless
- * [PlannerContent]. This is the only place the planner UI touches the ViewModel.
+ * Stateful entry point of the list screen: collects the ViewModel's state and
+ * hands plain values and callbacks to the stateless [PlannerContent].
  */
 @Composable
-fun PlannerScreen(viewModel: PlannerViewModel) {
+fun PlannerScreen(
+    viewModel: PlannerViewModel,
+    onOpenAssignment: (Long) -> Unit,
+    onAddAssignment: () -> Unit,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    // `rememberSaveable`: if the form is open when the phone rotates, it stays open.
-    var showAddForm by rememberSaveable { mutableStateOf(false) }
+    // `rememberSaveable`: an open delete dialog is still open after rotation.
+    var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     PlannerContent(
         state = state,
-        showAddForm = showAddForm,
-        onShowAddFormChange = { showAddForm = it },
         onQueryChange = viewModel::onQueryChange,
         onStatusFilterChange = viewModel::onStatusFilterChange,
         onCourseSelected = viewModel::onCourseSelected,
+        onClearFilters = viewModel::clearFilters,
         onToggleDone = viewModel::toggleDone,
-        onDelete = viewModel::deleteAssignment,
-        onAdd = { title, course, days, priority, notes ->
-            if (viewModel.addAssignment(title, course, days, priority, notes)) showAddForm = false
-        },
+        onOpen = onOpenAssignment,
+        onDelete = { pendingDeleteId = it },
+        onAdd = onAddAssignment,
     )
+
+    val pending = pendingDeleteId?.let { id -> state.assignments.firstOrNull { it.id == id } }
+    if (pending != null) {
+        ConfirmDeleteDialog(
+            title = "Delete assignment?",
+            message = "“${pending.title}” will be removed. You can undo this right after.",
+            onConfirm = {
+                viewModel.deleteAssignment(pending.id)
+                pendingDeleteId = null
+            },
+            onDismiss = { pendingDeleteId = null },
+        )
+    }
 }
 
 /** Pure UI: draws [state] and reports user actions through callbacks. */
 @Composable
 fun PlannerContent(
     state: PlannerUiState,
-    showAddForm: Boolean,
-    onShowAddFormChange: (Boolean) -> Unit,
     onQueryChange: (String) -> Unit,
     onStatusFilterChange: (StatusFilter) -> Unit,
     onCourseSelected: (Course) -> Unit,
-    onToggleDone: (Int) -> Unit,
-    onDelete: (Int) -> Unit,
-    onAdd: (String, Course, Int, Priority, String) -> Unit,
+    onClearFilters: () -> Unit,
+    onToggleDone: (Long) -> Unit,
+    onOpen: (Long) -> Unit,
+    onDelete: (Long) -> Unit,
+    onAdd: () -> Unit,
     modifier: Modifier = Modifier,
-    expandedCardId: Int? = null,
-    draftTitle: String = "",
+    expandedCardId: Long? = null,
 ) {
     val visible = state.visibleAssignments
 
@@ -84,7 +98,7 @@ fun PlannerContent(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(key = "header") {
                 ProgressHeader(
                     doneCount = state.doneCount,
                     totalCount = state.totalCount,
@@ -92,20 +106,10 @@ fun PlannerContent(
                     progress = state.progress,
                 )
             }
-            item {
-                AnimatedVisibility(visible = showAddForm) {
-                    AddAssignmentForm(
-                        courses = state.courses,
-                        onAdd = onAdd,
-                        onCancel = { onShowAddFormChange(false) },
-                        initialTitle = draftTitle,
-                    )
-                }
-            }
-            item {
+            item(key = "search") {
                 SearchField(query = state.query, onQueryChange = onQueryChange)
             }
-            item {
+            item(key = "filters") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ChoiceChipRow(
                         options = StatusFilter.entries,
@@ -121,37 +125,60 @@ fun PlannerContent(
                     )
                 }
             }
-            if (visible.isEmpty()) {
-                item { EmptyState("No assignments match your search and filters.") }
-            } else {
-                item {
-                    Text(
-                        text = "${visible.size} shown",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            when {
+                state.isLoading -> item(key = "loading") {
+                    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                state.assignments.isEmpty() -> item(key = "empty") {
+                    EmptyState(
+                        title = "No assignments yet",
+                        message = "Tap New to add your first assignment. It is saved on the device.",
+                        actionLabel = "Add assignment",
+                        onAction = onAdd,
                     )
                 }
-                items(visible, key = { it.id }) { assignment ->
-                    AssignmentCard(
-                        assignment = assignment,
-                        today = state.today,
-                        onToggleDone = { onToggleDone(assignment.id) },
-                        onDelete = { onDelete(assignment.id) },
-                        initiallyExpanded = assignment.id == expandedCardId,
+                visible.isEmpty() -> item(key = "no-match") {
+                    EmptyState(
+                        title = "Nothing matches",
+                        message = "No assignments match your search and filters.",
+                        icon = Icons.Default.Search,
+                        actionLabel = if (state.hasFilters) "Clear filters" else null,
+                        onAction = onClearFilters,
                     )
+                }
+                else -> {
+                    item(key = "count") {
+                        Text(
+                            text = "${visible.size} shown",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // Stable keys: Room ids, so items keep their state when the list changes.
+                    items(visible, key = { it.id }) { assignment ->
+                        AssignmentCard(
+                            assignment = assignment,
+                            today = state.today,
+                            onToggleDone = { onToggleDone(assignment.id) },
+                            onOpen = { onOpen(assignment.id) },
+                            onDelete = { onDelete(assignment.id) },
+                            initiallyExpanded = assignment.id == expandedCardId,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
                 }
             }
         }
 
-        if (!showAddForm) {
-            ExtendedFloatingActionButton(
-                onClick = { onShowAddFormChange(true) },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("New") },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-            )
-        }
+        ExtendedFloatingActionButton(
+            onClick = onAdd,
+            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+            text = { Text("New") },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        )
     }
 }

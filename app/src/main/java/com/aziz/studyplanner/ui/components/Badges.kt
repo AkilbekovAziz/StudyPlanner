@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.aziz.studyplanner.data.AssignmentStatus
 import com.aziz.studyplanner.data.Priority
 
 /** Small coloured pill showing an assignment's priority. */
@@ -33,6 +34,22 @@ fun CourseTag(code: String, modifier: Modifier = Modifier) {
         content = MaterialTheme.colorScheme.onPrimaryContainer,
         modifier = modifier,
     )
+}
+
+/** The colour used for each workflow step, shared by the badge, the stepper and the charts. */
+@Composable
+fun statusColor(status: AssignmentStatus): Color = when (status) {
+    AssignmentStatus.TODO -> MaterialTheme.colorScheme.outline
+    AssignmentStatus.IN_PROGRESS -> MaterialTheme.colorScheme.tertiary
+    AssignmentStatus.SUBMITTED -> MaterialTheme.colorScheme.primary
+    AssignmentStatus.GRADED -> Color(0xFF2E7D32)
+}
+
+/** Pill with the workflow status, e.g. "In progress". */
+@Composable
+fun StatusBadge(status: AssignmentStatus, modifier: Modifier = Modifier) {
+    val color = statusColor(status)
+    Pill(text = status.label, container = color.copy(alpha = 0.16f), content = color, modifier = modifier)
 }
 
 @Composable

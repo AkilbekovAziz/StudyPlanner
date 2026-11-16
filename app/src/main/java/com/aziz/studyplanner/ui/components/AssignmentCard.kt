@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -18,6 +19,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,21 +34,24 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aziz.studyplanner.data.Assignment
+import com.aziz.studyplanner.data.AssignmentStatus
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val dateFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
+internal val shortDate: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
 
 /**
- * One assignment in the list. Ticking the checkbox marks it done; tapping the
- * card expands it to show notes and a delete button.
+ * One assignment in the list. Tapping the card opens the detail screen, the
+ * checkbox marks it submitted (or reopens it) and the arrow expands a preview
+ * with notes and a delete button.
  */
 @Composable
 fun AssignmentCard(
     assignment: Assignment,
     today: LocalDate,
     onToggleDone: () -> Unit,
+    onOpen: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     initiallyExpanded: Boolean = false,
@@ -57,7 +62,7 @@ fun AssignmentCard(
     val overdue = assignment.isOverdue(today)
 
     Card(
-        onClick = { expanded = !expanded },
+        onClick = onOpen,
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (assignment.isDone) {
@@ -68,9 +73,13 @@ fun AssignmentCard(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (assignment.isDone) 0.dp else 2.dp),
     ) {
-        Column(Modifier.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
+        Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = assignment.isDone, onCheckedChange = { onToggleDone() })
+                Checkbox(
+                    checked = assignment.isDone,
+                    onCheckedChange = { onToggleDone() },
+                    enabled = assignment.status != AssignmentStatus.GRADED,
+                )
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = assignment.title,
@@ -86,33 +95,40 @@ fun AssignmentCard(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CourseTag(assignment.course.code)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
+                        StatusBadge(assignment.status)
+                        Spacer(Modifier.width(6.dp))
                         Icon(
                             Icons.Default.DateRange,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(2.dp))
                         Text(
                             text = dueText(assignment, today),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
                 PriorityBadge(assignment.priority)
-                Icon(
-                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse" else "Expand",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(
+                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             AnimatedVisibility(visible = expanded) {
-                Column(Modifier.padding(start = 12.dp, top = 4.dp)) {
+                Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp)) {
                     Text(
-                        text = "${assignment.course.name} · due ${assignment.dueDate.format(dateFormatter)}",
+                        text = "${assignment.course.name} · due ${assignment.dueDate.format(shortDate)}" +
+                            (assignment.grade?.let { " · grade $it/100" } ?: ""),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -129,6 +145,10 @@ fun AssignmentCard(
                             Spacer(Modifier.width(6.dp))
                             Text("Delete")
                         }
+                        TextButton(onClick = onOpen) {
+                            Text("Open")
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
                     }
                 }
             }
@@ -136,14 +156,20 @@ fun AssignmentCard(
     }
 }
 
-private fun dueText(assignment: Assignment, today: LocalDate): String {
-    if (assignment.isDone) return "Done · ${assignment.dueDate.format(dateFormatter)}"
+fun dueText(assignment: Assignment, today: LocalDate): String {
+    if (assignment.isDone) {
+        return when {
+            assignment.status == AssignmentStatus.GRADED -> "${assignment.grade}/100"
+            assignment.submittedLate -> "Late"
+            else -> "Done"
+        }
+    }
     val days = assignment.daysLeft(today)
     return when {
-        days < -1 -> "${-days} days overdue"
-        days == -1L -> "1 day overdue"
-        days == 0L -> "Due today"
-        days == 1L -> "Due tomorrow"
-        else -> "Due in $days days"
+        days < -1 -> "${-days}d overdue"
+        days == -1L -> "1d overdue"
+        days == 0L -> "Today"
+        days == 1L -> "Tomorrow"
+        else -> "In $days days"
     }
 }

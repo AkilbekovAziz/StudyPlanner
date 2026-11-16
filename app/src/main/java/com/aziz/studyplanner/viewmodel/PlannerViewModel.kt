@@ -1,14 +1,21 @@
 package com.aziz.studyplanner.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.aziz.studyplanner.data.Assignment
 import com.aziz.studyplanner.data.AssignmentRepository
 import com.aziz.studyplanner.data.Course
-import com.aziz.studyplanner.data.Priority
+import com.aziz.studyplanner.domain.StatusWorkflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 enum class StatusFilter(val label: String) {
@@ -17,14 +24,15 @@ enum class StatusFilter(val label: String) {
     DONE("Done"),
 }
 
-/** Everything the planner screen needs to draw itself. */
+/** Everything the planner list screen needs to draw itself. */
 data class PlannerUiState(
     val today: LocalDate,
     val courses: List<Course>,
-    val assignments: List<Assignment>,
+    val assignments: List<Assignment> = emptyList(),
     val query: String = "",
     val statusFilter: StatusFilter = StatusFilter.ALL,
     val selectedCourse: Course? = null,
+    val isLoading: Boolean = false,
 ) {
     val visibleAssignments: List<Assignment>
         get() = assignments
@@ -42,85 +50,101 @@ data class PlannerUiState(
                     it.notes.contains(query, ignoreCase = true) ||
                     it.course.name.contains(query, ignoreCase = true)
             }
-            .sortedWith(compareBy<Assignment> { it.isDone }.thenBy { it.dueDate })
+            .sortedWith(compareBy<Assignment> { it.isDone }.thenBy { it.dueDate }.thenBy { it.id })
 
+    val hasFilters: Boolean get() = query.isNotBlank() || statusFilter != StatusFilter.ALL || selectedCourse != null
     val totalCount: Int get() = assignments.size
     val doneCount: Int get() = assignments.count { it.isDone }
     val overdueCount: Int get() = assignments.count { it.isOverdue(today) }
     val progress: Float get() = if (totalCount == 0) 0f else doneCount.toFloat() / totalCount
 }
 
+/** One-off messages for the snackbar. */
+sealed interface PlannerEvent {
+    data class Message(val text: String) : PlannerEvent
+    data class Deleted(val assignment: Assignment) : PlannerEvent
+}
+
+private data class Filters(
+    val query: String = "",
+    val status: StatusFilter = StatusFilter.ALL,
+    val course: Course? = null,
+)
+
 /**
- * Owns the planner's state and business logic. The UI only reads [uiState]
- * and calls the event functions below; it never changes the list directly.
- *
- * A ViewModel survives configuration changes such as rotation, so the list,
- * the search query and the filters are kept when the Activity is recreated.
+ * Owns the list screen's state. The assignments come from Room through the
+ * repository's Flow, so any change made anywhere in the app (form, detail
+ * screen, checkbox) shows up here automatically. Search and filters are kept in
+ * the ViewModel, so they survive rotation.
  */
 class PlannerViewModel(
-    today: LocalDate = LocalDate.now(),
+    private val repository: AssignmentRepository,
 ) : ViewModel() {
 
-    private val repository = AssignmentRepository(today)
+    private val today = repository.today()
+    private val filters = MutableStateFlow(Filters())
+    private val events = Channel<PlannerEvent>(Channel.BUFFERED)
 
-    private val _uiState = MutableStateFlow(
-        PlannerUiState(
-            today = today,
-            courses = repository.courses,
-            assignments = repository.initialAssignments(),
+    val eventFlow: Flow<PlannerEvent> = events.receiveAsFlow()
+
+    val uiState: StateFlow<PlannerUiState> =
+        combine(repository.observeAssignments(), filters) { assignments, f ->
+            PlannerUiState(
+                today = today,
+                courses = repository.courses,
+                assignments = assignments,
+                query = f.query,
+                statusFilter = f.status,
+                selectedCourse = f.course,
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = PlannerUiState(today = today, courses = repository.courses, isLoading = true),
         )
-    )
-    val uiState: StateFlow<PlannerUiState> = _uiState.asStateFlow()
 
-    fun onQueryChange(query: String) {
-        _uiState.update { it.copy(query = query) }
-    }
+    fun onQueryChange(query: String) = filters.update { it.copy(query = query) }
 
-    fun onStatusFilterChange(filter: StatusFilter) {
-        _uiState.update { it.copy(statusFilter = filter) }
-    }
+    fun onStatusFilterChange(filter: StatusFilter) = filters.update { it.copy(status = filter) }
 
     /** Selecting the already selected course clears the course filter. */
-    fun onCourseSelected(course: Course) {
-        _uiState.update {
-            it.copy(selectedCourse = if (it.selectedCourse == course) null else course)
+    fun onCourseSelected(course: Course) = filters.update {
+        it.copy(course = if (it.course == course) null else course)
+    }
+
+    fun clearFilters() = filters.update { Filters() }
+
+    /** Checkbox on a card: marks the assignment submitted, or reopens it. */
+    fun toggleDone(id: Long) {
+        val assignment = uiState.value.assignments.firstOrNull { it.id == id } ?: return
+        val target = StatusWorkflow.quickToggleTarget(assignment.status)
+        if (target == null) {
+            events.trySend(PlannerEvent.Message("Graded assignments can't be reopened"))
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.changeStatus(id, target) }
+                .onSuccess { updated ->
+                    if (updated.submittedLate) {
+                        events.send(PlannerEvent.Message("Submitted ${updated.daysLate} day(s) late"))
+                    }
+                }
+                .onFailure { events.send(PlannerEvent.Message(it.message ?: "Could not update the status")) }
         }
     }
 
-    fun toggleDone(id: Int) {
-        _uiState.update { state ->
-            state.copy(assignments = state.assignments.map {
-                if (it.id == id) it.copy(isDone = !it.isDone) else it
-            })
+    /** Called after the user confirms the delete dialog. Sends an event so the UI can offer Undo. */
+    fun deleteAssignment(id: Long) {
+        viewModelScope.launch {
+            val deleted = repository.deleteAssignment(id)
+            if (deleted != null) events.send(PlannerEvent.Deleted(deleted))
         }
     }
 
-    fun deleteAssignment(id: Int) {
-        _uiState.update { state ->
-            state.copy(assignments = state.assignments.filterNot { it.id == id })
+    fun undoDelete(assignment: Assignment) {
+        viewModelScope.launch {
+            repository.restoreAssignment(assignment)
+            events.send(PlannerEvent.Message("Restored “${assignment.title}”"))
         }
-    }
-
-    /** Returns false (and adds nothing) when the title is blank. */
-    fun addAssignment(
-        title: String,
-        course: Course,
-        daysUntilDue: Int,
-        priority: Priority,
-        notes: String,
-    ): Boolean {
-        if (title.isBlank()) return false
-        _uiState.update { state ->
-            val assignment = Assignment(
-                id = repository.newId(),
-                title = title.trim(),
-                course = course,
-                dueDate = state.today.plusDays(daysUntilDue.toLong()),
-                priority = priority,
-                notes = notes.trim(),
-            )
-            state.copy(assignments = state.assignments + assignment)
-        }
-        return true
     }
 }

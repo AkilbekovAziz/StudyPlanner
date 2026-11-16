@@ -1,37 +1,34 @@
 package com.aziz.studyplanner.data
 
+import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
 /**
- * In-memory data source. Holds the course catalogue and creates the
- * starting list of assignments relative to [today].
+ * The single entry point the ViewModels use for assignment data. The UI never
+ * talks to Room directly; it only sees this interface and the domain models.
  */
-class AssignmentRepository(private val today: LocalDate) {
+interface AssignmentRepository {
+    val courses: List<Course>
 
-    val courses = listOf(
-        Course("MP", "Mobile Programming"),
-        Course("ML", "Machine Learning"),
-        Course("DS", "Distributed Systems"),
-        Course("RM", "Research Methods"),
-    )
+    fun observeAssignments(): Flow<List<Assignment>>
+    fun observeAssignment(id: Long): Flow<Assignment?>
+    fun observeHistory(assignmentId: Long): Flow<List<ActivityEntry>>
+    fun observeActivity(): Flow<List<ActivityEntry>>
 
-    private var nextId = 1
+    suspend fun getAssignment(id: Long): Assignment?
 
-    fun newId(): Int = nextId++
+    /** Creates an assignment and returns its new id. */
+    suspend fun addAssignment(draft: AssignmentDraft): Long
+    suspend fun updateAssignment(id: Long, draft: AssignmentDraft)
 
-    fun initialAssignments(): List<Assignment> {
-        val (mp, ml, ds, rm) = courses
-        return listOf(
-            Assignment(newId(), "Task 2: Jetpack Compose app", mp, today.plusDays(7), Priority.HIGH,
-                notes = "Kotlin + Compose + ViewModel, README and screenshots."),
-            Assignment(newId(), "Read paper on Raft consensus", ds, today.plusDays(3), Priority.MEDIUM,
-                notes = "Summarise leader election in one page."),
-            Assignment(newId(), "Linear regression lab", ml, today.plusDays(1), Priority.HIGH,
-                notes = "Notebook with gradient descent from scratch."),
-            Assignment(newId(), "Literature review outline", rm, today.plusDays(12), Priority.LOW),
-            Assignment(newId(), "HW1: Kotlin console app", mp, today.minusDays(14), Priority.MEDIUM,
-                notes = "Submitted.", isDone = true),
-            Assignment(newId(), "Quiz 1 preparation", ml, today.minusDays(2), Priority.MEDIUM),
-        )
-    }
+    /** Moves an assignment through the workflow and records the change in the history. */
+    suspend fun changeStatus(id: Long, target: AssignmentStatus, grade: Int? = null): Assignment
+
+    /** Deletes an assignment and returns it so the deletion can be undone. */
+    suspend fun deleteAssignment(id: Long): Assignment?
+    suspend fun restoreAssignment(assignment: Assignment)
+
+    suspend fun clearHistory()
+
+    fun today(): LocalDate
 }
