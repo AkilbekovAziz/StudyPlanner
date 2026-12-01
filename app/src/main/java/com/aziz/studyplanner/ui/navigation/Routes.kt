@@ -5,6 +5,7 @@ object Routes {
     const val ARG_ID = "id"
 
     const val PLANNER = "planner"
+    const val LIBRARY = "library"
     const val PROGRESS = "progress"
     const val STATE_LAB = "state_lab"
 

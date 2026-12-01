@@ -8,16 +8,20 @@ import com.aziz.studyplanner.data.ActivityEntry
 import com.aziz.studyplanner.data.ActivityType
 import com.aziz.studyplanner.data.Assignment
 import com.aziz.studyplanner.data.AssignmentStatus
+import com.aziz.studyplanner.data.Book
 import com.aziz.studyplanner.data.CourseCatalog
 import com.aziz.studyplanner.data.Priority
 import com.aziz.studyplanner.domain.StatsCalculator
 import com.aziz.studyplanner.domain.StatusWorkflow
 import com.aziz.studyplanner.ui.navigation.TopLevelDestination
 import com.aziz.studyplanner.ui.screens.AssignmentDetailContent
+import com.aziz.studyplanner.ui.screens.LibraryContent
 import com.aziz.studyplanner.ui.screens.PlannerContent
 import com.aziz.studyplanner.ui.screens.ProgressContent
 import com.aziz.studyplanner.ui.screens.StateLabContent
 import com.aziz.studyplanner.ui.theme.StudyPlannerTheme
+import com.aziz.studyplanner.viewmodel.BooksUiState
+import com.aziz.studyplanner.viewmodel.LibraryUiState
 import com.aziz.studyplanner.viewmodel.PlannerUiState
 import com.aziz.studyplanner.viewmodel.StatsUiState
 import java.time.LocalDate
@@ -52,6 +56,15 @@ internal object PreviewData {
         ActivityEntry(2, 6, "HW1: Kotlin console app", ActivityType.GRADED,
             AssignmentStatus.SUBMITTED, AssignmentStatus.GRADED, "Graded 92/100", at(3, 12)),
         ActivityEntry(1, 1, "Task 3: Room and MVVM app", ActivityType.CREATED, null, AssignmentStatus.TODO, "Created", at(4, 10)),
+    )
+
+    val books = listOf(
+        Book("/works/OL1W", "Android Programming: The Big Nerd Ranch Guide", listOf("Bill Phillips", "Chris Stewart"),
+            2013, 9, 580, null, listOf("Android (Electronic resource)", "Application software")),
+        Book("/works/OL2W", "Kotlin in Action", listOf("Dmitry Jemerov", "Svetlana Isakova"), 2017, 4, 360, null,
+            listOf("Kotlin (Computer program language)")),
+        Book("/works/OL3W", "Head First Android Development", listOf("Dawn Griffiths", "David Griffiths"), 2015, 3, 734, null,
+            emptyList()),
     )
 }
 
@@ -104,6 +117,31 @@ private fun DetailPreview() {
             actions = StatusWorkflow.actionsFor(assignment.status),
             today = PreviewData.today,
             onAction = {}, onEdit = {}, onDelete = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, heightDp = 800)
+@Composable
+private fun LibraryPreview() {
+    PreviewScaffold(TopLevelDestination.LIBRARY, "Study Library") {
+        LibraryContent(
+            state = LibraryUiState(
+                books = BooksUiState.Success("android programming", 523, PreviewData.books),
+                addedBookIds = setOf("/works/OL2W"),
+            ),
+            onQueryChange = {}, onSearch = {}, onTopicSelected = {}, onRetry = {}, onAddToPlanner = {}, onOpenBook = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, heightDp = 800)
+@Composable
+private fun LibraryErrorPreview() {
+    PreviewScaffold(TopLevelDestination.LIBRARY, "Study Library") {
+        LibraryContent(
+            state = LibraryUiState(books = BooksUiState.Error("No internet connection. Check your network and try again.")),
+            onQueryChange = {}, onSearch = {}, onTopicSelected = {}, onRetry = {}, onAddToPlanner = {}, onOpenBook = {},
         )
     }
 }

@@ -37,6 +37,7 @@ import com.aziz.studyplanner.ui.navigation.Routes
 import com.aziz.studyplanner.ui.navigation.TopLevelDestination
 import com.aziz.studyplanner.ui.screens.AssignmentDetailScreen
 import com.aziz.studyplanner.ui.screens.AssignmentFormScreen
+import com.aziz.studyplanner.ui.screens.LibraryScreen
 import com.aziz.studyplanner.ui.screens.PlannerScreen
 import com.aziz.studyplanner.ui.screens.ProgressScreen
 import com.aziz.studyplanner.ui.screens.StateLabScreen
@@ -114,6 +115,12 @@ fun StudyPlannerApp(
                     onAddAssignment = { navController.navigate(Routes.newAssignment()) },
                 )
             }
+            composable(Routes.LIBRARY) {
+                LibraryScreen(
+                    viewModel = viewModel(factory = AppViewModelProvider.Factory),
+                    onShowMessage = showMessage,
+                )
+            }
             composable(Routes.PROGRESS) {
                 ProgressScreen(
                     viewModel = viewModel(factory = AppViewModelProvider.Factory),
@@ -160,7 +167,7 @@ fun StudyPlannerApp(
     }
 }
 
-/** Bottom navigation between the three top-level screens. */
+/** Bottom navigation between the top-level screens. */
 @Composable
 fun AppBottomBar(selected: TopLevelDestination, onSelect: (TopLevelDestination) -> Unit) {
     NavigationBar {
